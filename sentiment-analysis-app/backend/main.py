@@ -1,11 +1,12 @@
 import os
-from datetime import datetime
+import logging
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 from pymongo import MongoClient
-from transformers import pipeline, AutoTokenizer, AutoModelForSequenceClassification
+from transformers import pipeline
 from dotenv import load_dotenv
+from datetime import datetime
 
 # Load variables from .env when available (useful for local runs)
 load_dotenv()
@@ -22,9 +23,11 @@ class AnalyzeRequest(BaseModel):
 
 
 class AnalyzeResponse(BaseModel):
+    # added text field and default None for language
+    text: str
     sentiment: str
     confidence: float
-    language: Optional[str]
+    language: Optional[str] = None
     timestamp: datetime
 
 
@@ -46,74 +49,88 @@ def get_db():
     return db
 
 
-# Load model once at startup
+# add global model container
 nlp = None
 
-
 @app.on_event("startup")
-def startup_event():
-    global nlp
-    # Load tokenizer and model explicitly to pass token if provided
-    token = HUGGINGFACE_TOKEN
-    if token:
-        # set environment var so huggingface libs can access it
-        os.environ["HF_HOME"] = os.getenv("HF_HOME", "/root/.cache/huggingface")
-        os.environ["HUGGINGFACE_HUB_TOKEN"] = token
+async def startup_load_model():
+    # call sync loader from startup (no await)
+    load_model()
 
-    # Instantiate pipeline once
+def load_model():
+    """Synchronous model loader usable from sync or async contexts."""
+    global nlp
+    if nlp is not None:
+        return
+    model_name = os.getenv("MODEL_NAME", "tabularisai/multilingual-sentiment-analysis")
+    token = os.getenv("HUGGINGFACE_TOKEN")
+    logging.info("Loading model %s", model_name)
     try:
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-        model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME)
+        # Load tokenizer and model explicitly so we control use_auth_token usage.
+        from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+        hf_kwargs = {"use_auth_token": token} if token else {}
+        tokenizer = AutoTokenizer.from_pretrained(model_name, **hf_kwargs)
+        model = AutoModelForSequenceClassification.from_pretrained(model_name, **hf_kwargs)
+
+        # Create pipeline with preloaded model + tokenizer
         nlp = pipeline("sentiment-analysis", model=model, tokenizer=tokenizer)
-        # quick warm-up (no-op)
-    except Exception as e:
-        print("Failed to load model:", e)
+        logging.info("Model loaded")
+    except Exception:
+        logging.exception("Failed to load model")
         raise
 
+@app.get("/ready")
+def ready():
+    return {"ready": nlp is not None}
 
 @app.post("/analyze", response_model=AnalyzeResponse)
-def analyze(req: AnalyzeRequest):
+async def analyze(req: AnalyzeRequest):
     global nlp
-    if nlp is None:
-        raise HTTPException(status_code=500, detail="Model not loaded")
-
-    text = req.text
-    if not text or not text.strip():
-        raise HTTPException(status_code=400, detail="Text must be provided")
-
-    # Run model
     try:
-        result = nlp(text, return_all_scores=False)
-        # result is a list of dicts when single input
+        if nlp is None:
+            load_model()
+
+        # run model inference
+        result = nlp(req.text)
         if isinstance(result, list) and len(result) > 0:
             r = result[0]
             sentiment = r.get("label")
             confidence = float(r.get("score", 0.0))
+            language = r.get("language") if isinstance(r.get("language"), str) else None
         else:
             raise ValueError("Unexpected model output")
+
+        # persist to DB (best-effort; log failures but do not break response)
+        try:
+            db = get_db()
+            collection = db["sentiments"]
+            doc = {
+                "text": req.text,
+                "sentiment": sentiment,
+                "confidence": confidence,
+                "language": language,
+                "timestamp": datetime.utcnow(),
+            }
+            collection.insert_one(doc)
+        except Exception:
+            logging.exception("Failed to save analysis to DB (continuing)")
+
+        # build and return response
+        return AnalyzeResponse(
+            text=req.text,
+            sentiment=sentiment,
+            confidence=confidence,
+            language=language,
+            timestamp=datetime.utcnow()
+        )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Model inference failed: {e}")
-
-    # language detection is not provided by this model; set to None
-    language = None
-    timestamp = datetime.utcnow()
-
-    # Save to MongoDB
-    try:
-        db = get_db()
-        collection = db["sentiments"]
-        doc = {
-            "text": text,
-            "sentiment": sentiment,
-            "confidence": confidence,
-            "language": language,
-            "timestamp": timestamp,
-        }
-        collection.insert_one(doc)
-    except Exception as e:
-        print("Warning: failed to save to MongoDB:", e)
-
-    return AnalyzeResponse(sentiment=sentiment, confidence=confidence, language=language, timestamp=timestamp)
+        # log and return structured error instead of crashing
+        import traceback as _tb
+        print("ERROR in /analyze:", e)
+        _tb.print_exc()
+        # return HTTP 500 with JSON body containing error message
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/history")

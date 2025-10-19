@@ -50,3 +50,84 @@ Setting up GitHub Secrets
 	- MONGO_URI
 	- (Optional) DOCKERHUB_USERNAME and DOCKERHUB_TOKEN if you wish to push images to Docker Hub.
 
+# Sentiment_Analysis — Runbook
+
+This repo contains a FastAPI backend and a Streamlit frontend (Docker Compose).
+
+## Prerequisites
+- Docker & Docker Compose installed
+- (Optional) .env configured with:
+  - MONGO_URI
+  - MODEL_NAME (default: tabularisai/multilingual-sentiment-analysis)
+  - HUGGINGFACE_TOKEN (if using private HF models)
+
+## Run containers (dev)
+From repo folder:
+```bash
+cd /workspaces/Sentiment_Analysis/sentiment-analysis-app
+
+# Build images
+docker compose build
+
+# Start all services (backend, frontend, db, ...)
+docker compose up -d
+
+# Check running services
+docker compose ps
+```
+
+## Stop / Restart
+```bash
+# Stop
+docker compose down
+
+# Restart (fast)
+docker compose restart
+
+# Rebuild a single service (example: backend)
+docker compose build --no-cache backend
+docker compose up -d backend
+```
+
+## Verify services and open UI
+- Backend API (OpenAPI): http://localhost:8000/docs
+- Streamlit frontend: http://localhost:8501
+Open in host browser:
+```bash
+"$BROWSER" http://localhost:8501
+```
+
+## Logs & debugging
+Show recent logs:
+```bash
+cd /workspaces/Sentiment_Analysis/sentiment-analysis-app
+docker compose logs backend --no-color | tail -n 200
+docker compose logs frontend --no-color | tail -n 200
+```
+
+Follow logs live:
+```bash
+docker compose logs -f backend --no-color
+docker compose logs -f frontend --no-color
+```
+
+Reproduce the analyze request:
+```bash
+curl -v -X POST http://localhost:8000/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"text":"this is a test"}' || true
+```
+
+## Where to find detailed error logs
+Detailed error and root-cause analysis moved to `error_logs.txt` at the repository root:
+`/workspaces/Sentiment_Analysis/error_logs.txt`
+
+## DB persistence
+Each /analyze call inserts a document into the `sentiments` collection in the configured MongoDB.
+
+## Commit & push changes
+```bash
+git add .
+git commit -m "Move detailed error to error_logs.txt; update README"
+git push origin HEAD
+```

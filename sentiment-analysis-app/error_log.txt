@@ -1,0 +1,63 @@
+===== BACKEND START Sat Oct 18 14:16:25 UTC 2025 =====
+===== FRONTEND START Sat Oct 18 14:16:52 UTC 2025 =====
+===== BACKEND START Sat Oct 18 14:17:33 UTC 2025 =====
+BACKEND: docker: Error response from daemon: Conflict. The container name "/sentiment-backend" is already in use by container "a8f72c320809f4dae59a7679e833cb8f0b1bb6526f1ffc16f9b42b6eb1d7accd". You have to remove (or rename) that container to be able to reuse that name.
+BACKEND: 
+BACKEND: Run 'docker run --help' for more information
+===== Sat Oct 18 14:30:02 UTC 2025 COMPOSE LOGS =====
+===== Sat Oct 18 14:40:31 UTC 2025 COMPOSE LOGS =====
+backend-1  | INFO:     Started server process [1]
+backend-1  | INFO:     Waiting for application startup.
+backend-1  | /usr/local/lib/python3.10/site-packages/huggingface_hub/file_download.py:945: FutureWarning: `resume_download` is deprecated and will be removed in version 1.0.0. Downloads always resume when possible. If you want to force a new download, use `force_download=True`.
+backend-1  |   warnings.warn(
+backend-1  | INFO:     Application startup complete.
+backend-1  | INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+backend-1  | INFO:     172.18.0.1:37702 - "GET /openapi.json HTTP/1.1" 200 OK
+2025-10-19 — Backend tokenize/pipeline error and fix
+
+Summary:
+While handling /analyze requests the backend returned HTTP 500. Root error:
+
+TypeError: PreTrainedTokenizerFast._batch_encode_plus() got an unexpected keyword argument 'use_auth_token'
+
+Observed traceback (relevant excerpt):
+  File "/app/main.py", line 84, in analyze
+    result = nlp(req.text)
+  ...
+  File ".../transformers/tokenization_utils_fast.py", line 576, in _encode_plus
+    batched_output = self._batch_encode_plus(
+TypeError: PreTrainedTokenizerFast._batch_encode_plus() got an unexpected keyword argument 'use_auth_token'
+
+Root cause:
+The HuggingFace `use_auth_token` kwarg was being propagated into tokenizer calls at inference time (via pipeline/tokenizer kwargs). The fast tokenizer's internal encode method does not accept that kwarg, causing a TypeError and a 500 response.
+
+Fix applied:
+- Load tokenizer and model using `AutoTokenizer.from_pretrained()` and `AutoModelForSequenceClassification.from_pretrained()` and pass `use_auth_token` there (if needed).
+- Create the pipeline using the preloaded model and tokenizer:
+    nlp = pipeline("sentiment-analysis", model=model, tokenizer=tokenizer)
+  Do NOT pass `use_auth_token` into pipeline() or let it reach tokenizer during inference.
+
+Patch example (backend/main.py — load_model):
+    hf_kwargs = {"use_auth_token": token} if token else {}
+    tokenizer = AutoTokenizer.from_pretrained(model_name, **hf_kwargs)
+    model = AutoModelForSequenceClassification.from_pretrained(model_name, **hf_kwargs)
+    nlp = pipeline("sentiment-analysis", model=model, tokenizer=tokenizer)
+
+Rebuild & restart backend:
+```bash
+cd /workspaces/Sentiment_Analysis/sentiment-analysis-app
+docker compose build backend
+docker compose up -d backend
+docker compose logs -f backend --no-color
+```
+
+Verification:
+- Re-run the curl test above and confirm response 200 and JSON body.
+- Confirm frontend shows results and history entries are persisted.
+
+Additional notes:
+- Ensure HUGGINGFACE_TOKEN is set in .env or container environment if model is private:
+```bash
+docker compose exec -T backend env | grep HUGGINGFACE_TOKEN || true
+```
+- If further tracebacks occur, append full traceback here for analysis.

@@ -2,8 +2,8 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Install system deps
-RUN apt-get update && apt-get install -y gcc libsndfile1 git && rm -rf /var/lib/apt/lists/*
+# install system deps (add curl and ca-certificates)
+RUN apt-get update && apt-get install -y gcc libsndfile1 git curl ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

@@ -1,24 +1,41 @@
-version: "3.8"
-
 services:
   backend:
     build: ./backend
-    container_name: sentiment-backend
+    # container_name removed to avoid conflicts (let compose manage names)
     environment:
       - MODEL_NAME=${MODEL_NAME}
       - HUGGINGFACE_TOKEN=${HUGGINGFACE_TOKEN}
       - MONGO_URI=${MONGO_URI}
+    env_file:
+      - .env
     ports:
       - "8000:8000"
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/openapi.json"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   frontend:
     build: ./frontend
-    container_name: sentiment-frontend
+    # container_name removed to avoid conflicts (let compose manage names)
     environment:
       - BACKEND_URL=http://backend:8000
     ports:
       - "8501:8501"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
