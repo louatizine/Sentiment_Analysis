@@ -1,5 +1,14 @@
 # Multilingual Sentiment Analysis App
 
+![Python](https://img.shields.io/badge/Python-3.10-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-Latest-009688)
+![Streamlit](https://img.shields.io/badge/Streamlit-Latest-FF4B4B)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-K3d-326CE5)
+![License](https://img.shields.io/badge/License-MIT-green)
+
+> 🚀 **Now with local Kubernetes deployment using K3d!**
+
 This repository contains a simple multilingual sentiment analysis web app using:
 
 - **Backend**: FastAPI + Hugging Face Transformers
@@ -7,130 +16,69 @@ This repository contains a simple multilingual sentiment analysis web app using:
 - **Database**: MongoDB Atlas
 - **Deployment**: Docker Compose (dev) or Kubernetes/K3d (local cluster)
 
-Project structure
+## ✨ Features
 
-sentiment-analysis-app/
-├── backend/
-├── frontend/
-├── docker-compose.yml
-├── .env.example
-├── .github/workflows/docker.yml
-└── README.md
+- 🌍 **Multilingual Support** - Analyze sentiment in multiple languages
+- ⚡ **Fast API** - High-performance backend with async support
+- 🎨 **Interactive UI** - Beautiful Streamlit frontend
+- 📊 **History Tracking** - Store and retrieve analysis history via MongoDB
+- 🐳 **Docker Ready** - Easy deployment with Docker Compose
+- ☸️ **Kubernetes Ready** - Deploy to local K3d cluster with auto-healing, load balancing, and horizontal scaling
 
-How it works
+### Why Kubernetes?
 
-- The FastAPI backend loads the Hugging Face model on startup and exposes `/analyze` and `/history` endpoints.
-- The Streamlit frontend sends text to `/analyze` and shows predictions and history (pulled from `/history`).
-- Results are stored in MongoDB Atlas collection `sentiments` in the default database configured by the connection string.
+Kubernetes provides production-grade container orchestration with several key benefits:
 
-Run locally (Docker)
+- **High Availability**: Automatically restarts failed containers and reschedules pods to healthy nodes
+- **Auto-Healing**: Monitors application health and replaces unresponsive containers
+- **Horizontal Scaling**: Easily scale backend/frontend replicas up or down based on demand
+  ```bash
+  # Scale backend to 3 replicas for load distribution
+  kubectl scale deployment backend --replicas=3
+  
+  # Scale frontend to 2 replicas
+  kubectl scale deployment frontend --replicas=2
+  ```
+- **Rolling Updates**: Deploy new versions with zero downtime
+- **Load Balancing**: Distributes traffic across multiple pod replicas automatically
+- **Resource Management**: Set CPU/memory limits and requests for predictable performance
+- **Self-Healing**: If a pod crashes or becomes unresponsive, Kubernetes creates a replacement
 
-1. Ensure Docker is installed and running.
-2. From the project root run:
+**Example**: With 3 backend replicas, if one crashes, the other 2 continue serving requests while Kubernetes automatically spins up a replacement—ensuring your API stays available.
 
+## 🚀 Quick Start
+
+### Option 1: Docker Compose (Easiest)
 ```bash
 docker-compose up --build
+# Access at http://localhost:8501
 ```
 
-3. Open http://localhost:8501 to access the Streamlit UI.
+### Option 2: Local Kubernetes (K3d)
+See [Deploy to Local Kubernetes (K3d)](#deploy-to-local-kubernetes-k3d) section below.
 
-Notes
+## 📋 Project Structure
 
-- The repository contains `.env.example`. Do NOT commit real secrets. Use GitHub repository Secrets to store `MODEL_NAME`, `HUGGINGFACE_TOKEN`, and `MONGO_URI` for the workflow.
-- The included GitHub Actions workflow (`.github/workflows/docker.yml`) will read those secrets and create a local `.env` during the workflow run.
-- In GitHub Codespaces, forward ports 8501 and 8000 to access the services.
-- The backend expects `MODEL_NAME`, `HUGGINGFACE_TOKEN`, and `MONGO_URI` in the environment.
+```
+sentiment-analysis-app/
+├── backend/              # FastAPI + HuggingFace Transformers
+├── frontend/             # Streamlit UI
+├── k8s/                  # Kubernetes manifests
+├── docker-compose.yml    # Local dev deployment
+├── .env.example          # Environment template
+└── README.md
+```
 
-Setting up GitHub Secrets
+## 🔧 Configuration
 
-1. Go to your repository Settings → Secrets → Actions.
-2. Add the following secrets:
-	- MODEL_NAME
-	- HUGGINGFACE_TOKEN
-	- MONGO_URI
-	- (Optional) DOCKERHUB_USERNAME and DOCKERHUB_TOKEN if you wish to push images to Docker Hub.
-
-# Sentiment_Analysis — Runbook
-
-This repo contains a FastAPI backend and a Streamlit frontend (Docker Compose).
-
-## Prerequisites
-- Docker & Docker Compose installed
-- (Optional) .env configured with:
-  - MONGO_URI
-  - MODEL_NAME (default: tabularisai/multilingual-sentiment-analysis)
-  - HUGGINGFACE_TOKEN (if using private HF models)
-
-## Run containers (dev)
-From repo folder:
+Create a `.env` file with:
 ```bash
-cd /workspaces/Sentiment_Analysis/sentiment-analysis-app
-
-# Build images
-docker compose build
-
-# Start all services (backend, frontend, db, ...)
-docker compose up -d
-
-# Check running services
-docker compose ps
+MODEL_NAME=tabularisai/multilingual-sentiment-analysis
+HUGGINGFACE_TOKEN=your_token_here  # Optional, for private models
+MONGO_URI=mongodb+srv://user:pass@cluster.mongodb.net/dbname
 ```
 
-## Stop / Restart
-```bash
-# Stop
-docker compose down
-
-# Restart (fast)
-docker compose restart
-
-# Rebuild a single service (example: backend)
-docker compose build --no-cache backend
-docker compose up -d backend
-```
-
-## Verify services and open UI
-- Backend API (OpenAPI): http://localhost:8000/docs
-- Streamlit frontend: http://localhost:8501
-Open in host browser:
-```bash
-"$BROWSER" http://localhost:8501
-```
-
-## Logs & debugging
-Show recent logs:
-```bash
-cd /workspaces/Sentiment_Analysis/sentiment-analysis-app
-docker compose logs backend --no-color | tail -n 200
-docker compose logs frontend --no-color | tail -n 200
-```
-
-Follow logs live:
-```bash
-docker compose logs -f backend --no-color
-docker compose logs -f frontend --no-color
-```
-
-Reproduce the analyze request:
-```bash
-curl -v -X POST http://localhost:8000/analyze \
-  -H "Content-Type: application/json" \
-  -d '{"text":"this is a test"}' || true
-```
-
-## Where to find detailed error logs
-Detailed error and root-cause analysis moved to `error_logs.txt` at the repository root:
-`/workspaces/Sentiment_Analysis/error_logs.txt`
-
-## DB persistence
-Each /analyze call inserts a document into the `sentiments` collection in the configured MongoDB.
-
-## Commit & push changes
-```bash
-git add .
-git commit -m "Move detailed error to error_logs.txt; update README"
-git push origin HEAD
-```
+**⚠️ Security Note**: Never commit `.env` to version control. Use GitHub Secrets for CI/CD workflows.
 
 ---
 
@@ -289,6 +237,26 @@ kubectl logs -l app=frontend --tail=50
 kubectl describe pod -l app=backend
 ```
 
+#### 11. (Optional) Scale for high availability
+To demonstrate Kubernetes' auto-healing and load balancing:
+
+```bash
+# Scale backend to 3 replicas for redundancy
+kubectl scale deployment backend --replicas=3
+
+# Scale frontend to 2 replicas
+kubectl scale deployment frontend --replicas=2
+
+# Watch pods come online
+kubectl get pods -w
+
+# Test resilience: delete one backend pod and watch Kubernetes recreate it
+kubectl delete pod -l app=backend --field-selector=status.phase=Running | head -n 1
+kubectl get pods -w  # You'll see a new pod automatically created
+```
+
+**Load balancing in action**: When you hit the backend API, Kubernetes' Service automatically distributes requests across all healthy backend pods. No single point of failure!
+
 ### Troubleshooting
 
 **Issue**: Pods stuck in `ErrImagePull` or `ImagePullBackOff`
@@ -303,6 +271,59 @@ kubectl describe pod -l app=backend
   ```bash
   docker system prune -af
   kubectl taint nodes --all node.kubernetes.io/disk-pressure:NoSchedule-
+  ```
+
+**Issue**: DiskPressure keeps returning (pods Pending/Evicted after a while)
+- **Root cause**: The node’s kubelet marks the node with `node.kubernetes.io/disk-pressure` when the filesystem is low on space. Simply removing the taint won’t last if space is still tight.
+- **Solution**: Reclaim space and refresh node conditions.
+  ```bash
+  # 1) Inspect host disk usage
+  df -h
+  docker system df
+
+  # 2) Aggressively prune unused Docker data on the host
+  docker system prune -af
+
+  # 3) Restart k3d nodes so kubelet reevaluates conditions
+  docker restart k3d-sentiment-cluster-server-0 k3d-sentiment-cluster-agent-0
+
+  # 4) Remove the taint and recreate pods
+  kubectl taint nodes --all node.kubernetes.io/disk-pressure:NoSchedule-
+  kubectl delete pods --all
+
+  # 5) Verify nodes are healthy and pods get scheduled
+  kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.conditions[*]}{.type}:{.status} {end}{"\n"}{end}'
+  kubectl get pods -o wide
+  ```
+
+- Optional: If you still see frequent DiskPressure in very small environments, you can relax kubelet eviction thresholds inside each k3s node. Create `/etc/rancher/k3s/config.yaml` in both the server and agent containers, then restart them:
+  ```bash
+  # Server node
+  docker exec k3d-sentiment-cluster-server-0 sh -lc "mkdir -p /etc/rancher/k3s && \
+    printf '%s\n' 'kubelet-arg:' \
+    '  - eviction-hard=imagefs.available<1%,nodefs.available<1%,nodefs.inodesFree<1%,memory.available<100Mi' \
+    '  - eviction-minimum-reclaim=imagefs.available=1%,nodefs.available=1%' \
+    '  - image-gc-high-threshold=99' \
+    '  - image-gc-low-threshold=98' \
+    > /etc/rancher/k3s/config.yaml"
+
+  # Agent node
+  docker exec k3d-sentiment-cluster-agent-0 sh -lc "mkdir -p /etc/rancher/k3s && \
+    printf '%s\n' 'kubelet-arg:' \
+    '  - eviction-hard=imagefs.available<1%,nodefs.available<1%,nodefs.inodesFree<1%,memory.available<100Mi' \
+    '  - eviction-minimum-reclaim=imagefs.available=1%,nodefs.available=1%' \
+    '  - image-gc-high-threshold=99' \
+    '  - image-gc-low-threshold=98' \
+    > /etc/rancher/k3s/config.yaml"
+
+  # Restart nodes to apply kubelet args
+  docker restart k3d-sentiment-cluster-server-0 k3d-sentiment-cluster-agent-0
+  ```
+
+- Optional: Prune unused images inside the k3s nodes to clear containerd imagefs quickly:
+  ```bash
+  docker exec k3d-sentiment-cluster-agent-0 sh -lc 'crictl rmi --prune || true; ctr -n k8s.io images prune -a || true'
+  docker exec k3d-sentiment-cluster-server-0 sh -lc 'crictl rmi --prune || true; ctr -n k8s.io images prune -a || true'
   ```
 
 **Issue**: Pods crash with `Error: secret "app-secret" not found`

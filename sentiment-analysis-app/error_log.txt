@@ -90,3 +90,65 @@ $(kubectl get svc)
 " >> /workspaces/Sentiment_Analysis/error_log.txt
 
 cat /workspaces/Sentiment_Analysis/error_log.txt | tail -30
+
+========================================
+K3d Deployment - DiskPressure Recovery - $(date)
+========================================
+
+Issue: After cluster restart, pods stuck in Pending/Evicted state with DiskPressure taint
+
+Root Cause Analysis:
+- Node condition: DiskPressure:True on both server-0 and agent-0
+- Events showed: "0/2 nodes are available: 2 node(s) had untolerated taint {node.kubernetes.io/disk-pressure: }"
+- Kubelet marks nodes as DiskPressure when filesystem usage is too high
+- Simply removing the taint doesn't work if space is still tight
+
+Resolution Steps:
+1. Host disk usage check:
+   - Before: overlay 32G 26G 4.3G 86% (tight)
+   - Docker system df showed 9.88GB in images/containers
+
+2. Aggressive pruning:
+   ```bash
+   docker system prune -af
+   ```
+   - Reclaimed: 10.85GB
+   - After: overlay 32G 16G 15G 51% (healthy)
+
+3. Node restart to refresh kubelet conditions:
+   ```bash
+   docker restart k3d-sentiment-cluster-server-0 k3d-sentiment-cluster-agent-0
+   ```
+   - DiskPressure:False confirmed on both nodes
+
+4. Remove taint and reschedule pods:
+   ```bash
+   kubectl taint nodes --all node.kubernetes.io/disk-pressure:NoSchedule-
+   kubectl delete pods --all
+   ```
+
+5. Verification:
+   - Backend pods: 3/3 Running (scaled for HA demonstration)
+   - Frontend pod: 1/1 Running
+   - Pods distributed: agent-0 (1 backend), server-0 (2 backend + 1 frontend)
+   - Backend API: http://localhost:18000/openapi.json ✓
+   - Frontend UI: http://localhost:18501 ✓
+
+Key Learnings:
+- Docker prune is essential in constrained environments (Codespaces)
+- Kubelet eviction thresholds can be relaxed via /etc/rancher/k3s/config.yaml
+- Node restart required to clear DiskPressure condition after freeing space
+- Local registry (registry:5000) survived restart and served images successfully
+
+Kubernetes Benefits Demonstrated:
+- Auto-healing: Scaled backend to 3 replicas for redundancy
+- Load balancing: Service distributes traffic across all healthy backend pods
+- High availability: If 1 pod crashes, 2 others continue serving while K8s recreates
+- Self-healing: Automatic pod recreation on node recovery
+
+Current State:
+- Cluster healthy, all pods Running
+- 3 backend replicas for demonstration of K8s orchestration
+- DiskPressure resolved, space available for operations
+
+========================================
