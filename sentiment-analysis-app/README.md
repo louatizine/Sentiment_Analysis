@@ -2,10 +2,10 @@
 
 This repository contains a simple multilingual sentiment analysis web app using:
 
-- Backend: FastAPI + Hugging Face
-- Frontend: Streamlit
-- Database: MongoDB Atlas
-- Deployment: Docker & Docker Compose
+- **Backend**: FastAPI + Hugging Face Transformers
+- **Frontend**: Streamlit
+- **Database**: MongoDB Atlas
+- **Deployment**: Docker Compose (dev) or Kubernetes/K3d (local cluster)
 
 Project structure
 
@@ -131,3 +131,240 @@ git add .
 git commit -m "Move detailed error to error_logs.txt; update README"
 git push origin HEAD
 ```
+
+---
+
+## Deploy to Local Kubernetes (K3d)
+
+This section explains how to deploy the app on a **local Kubernetes cluster using K3d** in GitHub Codespaces (no cloud or credit card needed).
+
+### Prerequisites
+- K3d and kubectl installed
+- Docker running
+- `.env` file with `MONGO_URI`, `HUGGINGFACE_TOKEN`, `MODEL_NAME`
+
+### Step-by-Step Deployment
+
+#### 1. Install K3d and kubectl
+```bash
+curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+kubectl version --client
+k3d version
+```
+
+#### 2. Create K3d cluster with port mappings
+```bash
+k3d cluster create sentiment-cluster --servers 1 --agents 1 \
+  --port "18501:30000@loadbalancer" --port "18000:30001@loadbalancer"
+kubectl get nodes
+```
+
+**Port mapping**:
+- Host `18501` → NodePort `30000` (frontend)
+- Host `18000` → NodePort `30001` (backend)
+
+#### 3. Build optimized Docker images
+```bash
+cd sentiment-analysis-app
+
+# Build backend from optimized Dockerfile
+docker build -f backend/Dockerfile.optimized -t backend:latest ./backend
+
+# Build frontend
+docker build -t frontend:latest ./frontend
+
+# Verify images
+docker images | grep -E "backend|frontend"
+```
+
+#### 4. Set up local Docker registry
+K3d clusters need images in a registry. Create a local one:
+
+```bash
+docker run -d --restart=always -p 5000:5000 --name registry registry:2
+docker network connect k3d-sentiment-cluster registry
+
+# Tag and push images to local registry
+docker tag backend:latest localhost:5000/backend:latest
+docker tag frontend:latest localhost:5000/frontend:latest
+docker push localhost:5000/backend:latest
+docker push localhost:5000/frontend:latest
+```
+
+#### 5. Configure K3s to use insecure registry
+K3s needs to trust the HTTP registry:
+
+```bash
+# Server node
+cat <<EOF | docker exec -i k3d-sentiment-cluster-server-0 sh -c 'cat > /etc/rancher/k3s/registries.yaml'
+mirrors:
+  "registry:5000":
+    endpoint:
+      - "http://registry:5000"
+configs:
+  "registry:5000":
+    tls:
+      insecure_skip_verify: true
+EOF
+
+# Agent node
+docker exec k3d-sentiment-cluster-agent-0 mkdir -p /etc/rancher/k3s
+cat <<EOF | docker exec -i k3d-sentiment-cluster-agent-0 sh -c 'cat > /etc/rancher/k3s/registries.yaml'
+mirrors:
+  "registry:5000":
+    endpoint:
+      - "http://registry:5000"
+configs:
+  "registry:5000":
+    tls:
+      insecure_skip_verify: true
+EOF
+
+# Restart nodes to apply config
+docker restart k3d-sentiment-cluster-server-0 k3d-sentiment-cluster-agent-0
+sleep 20
+```
+
+#### 6. Create Kubernetes secret from .env
+```bash
+export $(grep -v '^#' .env | xargs)
+kubectl create secret generic app-secret \
+  --from-literal=MONGO_URI="${MONGO_URI}" \
+  --from-literal=HUGGINGFACE_TOKEN="${HUGGINGFACE_TOKEN}" \
+  --from-literal=MODEL_NAME="${MODEL_NAME}"
+
+kubectl get secret app-secret
+```
+
+#### 7. Apply Kubernetes manifests
+```bash
+kubectl apply -f k8s/
+kubectl get pods,svc
+```
+
+**Expected output**:
+```
+NAME                            READY   STATUS    RESTARTS   AGE
+pod/backend-xxx                 1/1     Running   0          30s
+pod/frontend-xxx                1/1     Running   0          30s
+
+NAME                 TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)          AGE
+service/backend      NodePort    10.43.x.x       <none>        8000:30001/TCP   30s
+service/frontend     NodePort    10.43.x.x       <none>        8501:30000/TCP   30s
+```
+
+#### 8. Remove disk pressure taint (if needed)
+If pods are stuck in `Pending` with disk pressure errors:
+
+```bash
+kubectl taint nodes --all node.kubernetes.io/disk-pressure:NoSchedule-
+kubectl delete pods --all
+kubectl get pods -w
+```
+
+#### 9. Access the application
+```bash
+# Backend API (Swagger docs)
+"$BROWSER" http://localhost:18000/docs
+
+# Frontend (Streamlit UI)
+"$BROWSER" http://localhost:18501
+
+# Test API from command line
+curl -X POST "http://localhost:18000/analyze" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "I love this product!", "language": "en"}'
+```
+
+#### 10. Verify deployment
+```bash
+# Check all resources
+kubectl get all
+
+# Check pod logs
+kubectl logs -l app=backend --tail=50
+kubectl logs -l app=frontend --tail=50
+
+# Describe a pod for troubleshooting
+kubectl describe pod -l app=backend
+```
+
+### Troubleshooting
+
+**Issue**: Pods stuck in `ErrImagePull` or `ImagePullBackOff`
+- **Solution**: Verify registry is running and images are pushed:
+  ```bash
+  docker ps | grep registry
+  curl http://localhost:5000/v2/_catalog
+  ```
+
+**Issue**: Pods stuck in `Pending` with disk pressure
+- **Solution**: Free disk space and remove taint:
+  ```bash
+  docker system prune -af
+  kubectl taint nodes --all node.kubernetes.io/disk-pressure:NoSchedule-
+  ```
+
+**Issue**: Pods crash with `Error: secret "app-secret" not found`
+- **Solution**: Create the secret (Step 6 above)
+
+**Issue**: Can't access app on localhost:18000 or localhost:18501
+- **Solution**: Verify port mappings and cluster status:
+  ```bash
+  k3d cluster list
+  kubectl get svc
+  netstat -tuln | grep -E "18000|18501"
+  ```
+
+### Cleanup
+```bash
+# Delete deployments
+kubectl delete -f k8s/
+
+# Delete cluster
+k3d cluster delete sentiment-cluster
+
+# Remove local registry
+docker rm -f registry
+
+# Clean up images
+docker system prune -af
+```
+
+### Architecture Overview
+
+```
+┌─────────────────────────────────────────────────┐
+│  GitHub Codespaces (Ubuntu 24.04)              │
+│                                                 │
+│  ┌───────────────────────────────────────────┐ │
+│  │  K3d Cluster (sentiment-cluster)          │ │
+│  │                                           │ │
+│  │  ┌─────────────┐      ┌────────────────┐ │ │
+│  │  │  Backend    │      │   Frontend     │ │ │
+│  │  │  Pod        │◄─────┤   Pod          │ │ │
+│  │  │  (FastAPI)  │      │   (Streamlit)  │ │ │
+│  │  └─────────────┘      └────────────────┘ │ │
+│  │        │                      │          │ │
+│  │  ┌─────▼──────┐        ┌──────▼────────┐│ │
+│  │  │  Service   │        │   Service     ││ │
+│  │  │ NodePort   │        │  NodePort     ││ │
+│  │  │  :30001    │        │   :30000      ││ │
+│  │  └────────────┘        └───────────────┘│ │
+│  │                                          │ │
+│  └───────────────────────────────────────────┘ │
+│         │                        │              │
+│    Port 18000              Port 18501           │
+│         │                        │              │
+└─────────┼────────────────────────┼──────────────┘
+          │                        │
+          └────────► Browser ◄─────┘
+                (localhost:18000 & localhost:18501)
+```
+
+**Key Components**:
+- **K3d**: Lightweight Kubernetes distribution running in Docker
+- **Local Registry**: Docker registry at `registry:5000` for image storage
+- **NodePort Services**: Expose backend (30001) and frontend (30000)
+- **LoadBalancer**: K3d proxy maps host ports to NodePorts
+- **Secrets**: Environment variables stored as Kubernetes secrets

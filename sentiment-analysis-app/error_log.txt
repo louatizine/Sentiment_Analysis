@@ -61,3 +61,32 @@ Additional notes:
 docker compose exec -T backend env | grep HUGGINGFACE_TOKEN || true
 ```
 - If further tracebacks occur, append full traceback here for analysis.
+
+echo "
+========================================
+K3d Deployment Success - $(date)
+========================================
+Cluster: sentiment-cluster (k3d local cluster)
+Backend: http://localhost:18000 (NodePort 30001)
+Frontend: http://localhost:18501 (NodePort 30000)
+
+Issues resolved:
+1. Disk space pressure - freed space, used optimized Dockerfile
+2. Image import failures - created local Docker registry at registry:5000
+3. HTTP/HTTPS registry mismatch - configured k3s registries.yaml
+4. Missing app-secret - created from .env file
+5. Disk pressure taints - removed manually
+
+Images:
+- backend:latest (1.09GB) -> registry:5000/backend:latest
+- frontend:latest (525MB) -> registry:5000/frontend:latest
+
+Pods running:
+$(kubectl get pods -o wide)
+
+Services:
+$(kubectl get svc)
+========================================
+" >> /workspaces/Sentiment_Analysis/error_log.txt
+
+cat /workspaces/Sentiment_Analysis/error_log.txt | tail -30
